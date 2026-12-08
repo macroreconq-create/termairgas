@@ -218,7 +218,9 @@ function vAdm() {
   app(bar(S.nombre) + `<h2>Gas</h2><button class="btn" onclick="vEntrega(true)">Cargar retiro externo</button>
   <button class="btn sec" onclick="vTransf()">Transferencia entre técnicos</button><button class="btn sec" onclick="vRetiros()">Retiros externos</button>
   <button class="btn sec" onclick="vSaldos()">Saldos por técnico</button><button class="btn sec" onclick="vAdv()">Advertencias</button>
-  <h2>Administración</h2><button class="btn sec" onclick="vUsuarios()">Usuarios</button><button class="btn sec" onclick="vClientes()">Clientes</button>`);
+  <button class="btn sec" onclick="vCorr('Servicios')">Correcciones y anulaciones</button>
+  <h2>Administración</h2><button class="btn sec" onclick="vUsuarios()">Usuarios</button><button class="btn sec" onclick="vClientes()">Clientes</button>
+  <button class="btn sec" onclick="vCat()">Gases, tipos de trabajo y unidades</button>`);
 }
 async function vSaldos() {
   const r = await cargar('adm_saldos'); if (!r) return;
@@ -449,6 +451,79 @@ async function confRetiro(id) {
   if (!r) return toast('Indicá el número de remito.');
   try { await api('tec_retiro', { id: id, remito: r }); toast('Retiro confirmado'); sync(true); }
   catch (e) { toast(sinCon(e)); }
+}
+
+/* ---------- correcciones y anulaciones (oficina) ---------- */
+let HOJA_C = 'Servicios';
+async function vCorr(h, t) {
+  if (h) HOJA_C = h; S.view = 'corr';
+  const r = await cargar('adm_buscar', { hoja: HOJA_C, texto: t || '' }); if (!r) return;
+  S.res = r;
+  app(bar('Correcciones', 'vAdm()') + '<div class="row">' + ['Servicios', 'Entregas', 'Transferencias'].map(x => `<button class="btn ${x === HOJA_C ? '' : 'sec'}" onclick="vCorr('${x}')">${x}</button>`).join('') + '</div>' +
+    inp('bt', 'Buscar (técnico, cliente, remito…)', '', t) + '<button class="btn sec" onclick="vCorr(HOJA_C,$(\'bt\').value)">Buscar</button>' +
+    (r.length ? r.map(tarjCorr).join('') : '<p class="mut">No se encontró nada.</p>'));
+}
+function tarjCorr(x, i) {
+  const an = x.Estado === 'Anulado' || x.Estado === 'Anulada'; let t;
+  if (HOJA_C === 'Servicios') t = `<b>${esc(x.TecnicoNombre)}</b> · ${esc(x.Cliente)}${x.Sector ? ' · ' + esc(x.Sector) : ''}<div>${fmt(x.Kg)} kg de ${esc(x.Gas)} · ${esc(x.Capacidad)} ${esc(x.Unidad)} · ${esc(x.TipoTrabajo)}</div><div class="mut">${fdate(x.FechaCelular)}</div>`;
+  else if (HOJA_C === 'Entregas') t = `<b>${esc(x.TecnicoNombre)}</b> · ${x.Garrafas} × ${esc(x.Gas)} (${fmt(x.KgTotal)} kg)<div class="mut">${fdate(x.FechaHora)} · ${esc(x.Origen)} · reque ${esc(x.Reque)} · remito ${esc(x.Remito)}</div>`;
+  else t = `<b>${esc(x.OrigenNombre)}</b> → <b>${esc(x.DestinoNombre)}</b> · ${fmt(x.Kg)} kg de ${esc(x.Gas)}<div class="mut">${fdate(x.FechaHora)}</div>`;
+  return `<div class="card">${t}${an ? '<span class="tag">Anulado</span>' : `<div class="row"><button class="btn sec" onclick="vCorrEd(${i})">Corregir</button><button class="btn sec" onclick="anular('${x.ID}')">Anular</button></div>`}</div>`;
+}
+const CAMPOS = {
+  Servicios: [['ClienteID', 'Cliente', 'cli'], ['Sector', 'Sector', 'txt'], ['Capacidad', 'Capacidad', 'num'], ['Unidad', 'Unidad', 'uni'], ['TipoTrabajo', 'Tipo de trabajo', 'tip'], ['Gas', 'Gas', 'gas'], ['Kg', 'Kg cargados', 'num']],
+  Entregas: [['TecnicoID', 'Técnico', 'tec'], ['Gas', 'Gas', 'gas'], ['Garrafas', 'Garrafas', 'num'], ['Reque', 'Requerimiento', 'txt'], ['Remito', 'Remito', 'txt']],
+  Transferencias: [['OrigenID', 'Técnico que entrega', 'tec'], ['DestinoID', 'Técnico que recibe', 'tecd'], ['Gas', 'Gas', 'gas'], ['Kg', 'Kg', 'num']]
+};
+async function vCorrEd(i) {
+  const x = S.res[i], d = await cargar('adm_inicio'); if (!d) return; S.ed = x;
+  const L = { cli: d.clientes.map(c => [c.id, c.nombre]), tec: d.tecnicos.map(t => [t.id, t.nombre]), gas: d.gases.map(g => [g.codigo, g.nombre]), uni: d.unidades.map(u => [u, u]), tip: d.tipos.map(u => [u, u]) };
+  L.tecd = L.tec.concat([['AJUSTE', 'Ajuste (sale del sistema)']]);
+  const nom = { TecnicoID: 'TecnicoNombre', OrigenID: 'OrigenNombre', DestinoID: 'DestinoNombre', ClienteID: 'Cliente' };
+  app(bar('Corregir', 'vCorr()') + CAMPOS[HOJA_C].map(c => {
+    const v = x[c[0]], t = c[2];
+    if (t === 'txt' || t === 'num') return inp('f_' + c[0], c[1], t === 'num' ? 'inputmode="decimal"' : '', v);
+    const ops = L[t].slice(); if (!ops.some(o => o[0] === v)) ops.push([v, x[nom[c[0]]] || v]);
+    return sel('f_' + c[0], c[1], ops, v);
+  }).join('') + '<div class="err" id="err"></div><button class="btn" onclick="okCorr()">Guardar corrección</button>');
+}
+async function okCorr() {
+  const x = S.ed; let n = 0;
+  try {
+    for (const c of CAMPOS[HOJA_C]) {
+      const k = c[0], nv = $('f_' + k).value.trim(), ov = String(x[k] == null ? '' : x[k]).trim();
+      if (['Capacidad', 'Kg', 'Garrafas'].includes(k) ? num(nv) === num(ov) : nv === ov) continue;
+      if (!nv && k !== 'Sector') return setErr('Completá todos los campos.');
+      await api('adm_corregir', { hoja: HOJA_C, id: x.ID, campo: k, valor: nv }); n++;
+    }
+    toast(n ? 'Corrección guardada' : 'No cambiaste nada'); vCorr();
+  } catch (e) { setErr(sinCon(e)); }
+}
+async function anular(id) {
+  if (!confirm('¿Anular este registro? Queda guardado, pero deja de contar en los saldos.')) return;
+  try { await api('adm_anular', { hoja: HOJA_C, id: id }); toast('Anulado'); vCorr(); } catch (e) { toast(sinCon(e)); }
+}
+
+/* ---------- gases, tipos de trabajo y unidades (oficina) ---------- */
+const CATS = { Gases: 'Gases', TiposTrabajo: 'Tipos de trabajo', Unidades: 'Unidades de capacidad' };
+function vCat() { app(bar('Catálogos', 'vAdm()') + Object.keys(CATS).map(k => `<button class="btn sec" onclick="vCatLista('${k}')">${CATS[k]}</button>`).join('')); }
+async function vCatLista(h) {
+  const r = await cargar('adm_lista', { hoja: h }); if (!r) return; S.cat = h; S.lst = r;
+  const form = h === 'Gases' ? inp('c1', 'Código (por ejemplo R32)', 'autocapitalize="characters"') + inp('c2', 'Nombre', '') + inp('c3', 'Kg por garrafa', 'inputmode="decimal"') : inp('c2', 'Nombre nuevo', '');
+  app(bar(CATS[h], 'vCat()') + form + '<div class="err" id="err"></div><button class="btn" onclick="catGuardar()">Agregar</button><h2>Lista</h2>' + r.map((x, i) => `<div class="card"><b>${esc(x.Nombre)}</b>${h === 'Gases' ? ` <span class="mut">${esc(x.Codigo)} · ${fmt(x.KgGarrafa)} kg por garrafa</span>` : ''}${x.Activo === 'NO' ? '<span class="tag">De baja</span>' : ''}
+  <div class="row">${h === 'Gases' ? `<button class="btn sec" onclick="catKg(${i})">Cambiar kg</button>` : ''}<button class="btn sec" onclick="catAct(${i})">${x.Activo === 'NO' ? 'Reactivar' : 'Dar de baja'}</button></div></div>`).join(''));
+}
+async function catGuardar() {
+  const h = S.cat, reg = h === 'Gases' ? { Codigo: $('c1').value, Nombre: $('c2').value, KgGarrafa: $('c3').value } : { Nombre: $('c2').value };
+  try { await api('adm_catalogo', { hoja: h, registro: reg }); toast('Agregado'); vCatLista(h); } catch (e) { setErr(sinCon(e)); }
+}
+async function catAct(i) {
+  const x = S.lst[i];
+  try { await api('adm_catalogo', { hoja: S.cat, registro: Object.assign({}, x, { Activo: x.Activo === 'NO' ? 'SI' : 'NO' }) }); vCatLista(S.cat); } catch (e) { toast(sinCon(e)); }
+}
+async function catKg(i) {
+  const x = S.lst[i], v = prompt('Kg por garrafa de ' + x.Codigo + ' (solo afecta a las entregas futuras):', x.KgGarrafa); if (v === null) return;
+  try { await api('adm_catalogo', { hoja: 'Gases', registro: Object.assign({}, x, { KgGarrafa: v }) }); vCatLista('Gases'); } catch (e) { toast(sinCon(e)); }
 }
 
 /* ---------- arranque ---------- */
