@@ -163,7 +163,135 @@ function entrar() {
   vHome(); sync();
 }
 function vOtroRol() {
-  app(`<header><h1>Hola, ${esc(S.nombre)}</h1></header><p>Tu pantalla (${esc(S.rol)}) todavía no está disponible. Se habilita en la próxima etapa.</p><button class="btn sec" onclick="salir()">Salir</button>`);
+  if (S.rol === 'Deposito') return vDep();
+  if (S.rol === 'Admin') return vAdm();
+  app(`<header><h1>Hola, ${esc(S.nombre)}</h1></header><p>Tu usuario no tiene una pantalla asignada. Avisá a la oficina.</p><button class="btn sec" onclick="salir()">Salir</button>`);
+}
+
+/* ---------- depósito y oficina (necesitan conexión) ---------- */
+const sel = (id, lab, ops, v) => `<label for="${id}">${lab}</label><select id="${id}"><option value="">Elegí…</option>${ops.map(o => `<option value="${esc(o[0])}" ${o[0] === v ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
+const inp = (id, lab, m, v) => `<label for="${id}">${lab}</label><input id="${id}" ${m || ''} value="${esc(v)}">`;
+const bar = (t, vol) => `<header><h1>${esc(t)}</h1><button class="btn txt" style="width:auto;margin:0" onclick="${vol || 'salir()'}">${vol ? 'Volver' : 'Salir'}</button></header>`;
+async function cargar(accion, datos) { try { return await api(accion, datos); } catch (e) { toast(sinCon(e)); return null; } }
+
+async function vDep() {
+  S.view = 'dep'; S.bor = null;
+  const m = await cargar('dep_mis');
+  if (!m) return app(bar(S.nombre) + '<p>Necesitás conexión a internet.</p><button class="btn" onclick="vDep()">Reintentar</button>');
+  app(bar(S.nombre) + '<button class="btn" onclick="vEntrega(false)">Nueva entrega</button><h2>Entregas cargadas</h2><div class="card">' +
+    (m.length ? m.map(x => `<div class="item"><b>${esc(x.tecnico)}</b> · ${x.garrafas} × ${esc(x.gas)} (${fmt(x.kg)} kg)<div class="mut">${fdate(x.fecha)} · reque ${esc(x.reque)} · remito ${esc(x.remito)}${x.estado === 'Anulada' ? ' · ANULADA' : ''}</div></div>`).join('') : '<p class="mut">Todavía no hay entregas.</p>') + '</div>');
+}
+async function vEntrega(adm) {
+  S.view = 'entrega';
+  const d = await cargar(adm ? 'adm_inicio' : 'dep_inicio'); if (!d) return;
+  S.lst = d; const b = S.bor || {};
+  app(bar(adm ? 'Retiro externo' : 'Nueva entrega', adm ? 'vAdm()' : 'vDep()') +
+    sel('tec', 'Técnico', d.tecnicos.map(t => [t.id, t.nombre]), b.tecnicoId) + sel('gs', 'Gas', d.gases.map(g => [g.codigo, g.nombre]), b.gas) +
+    inp('ga', 'Cantidad de garrafas', 'inputmode="numeric"', b.garrafas) + inp('rq', 'Número de requerimiento', '', b.reque) +
+    inp('rm', 'Número de remito' + (adm && d.modoRetiro === 'C' ? ' (si todavía no lo tenés, dejalo vacío)' : ''), '', b.remito) +
+    `<div class="err" id="err"></div><button class="btn" onclick="revEntrega(${!!adm})">Revisar</button>`);
+}
+function revEntrega(adm) {
+  const b = { tecnicoId: $('tec').value, gas: $('gs').value, garrafas: $('ga').value.trim(), reque: $('rq').value.trim(), remito: $('rm').value.trim() }; S.bor = b;
+  const d = S.lst, t = d.tecnicos.find(x => x.id === b.tecnicoId), g = d.gases.find(x => x.codigo === b.gas), n = parseInt(b.garrafas, 10), pend = adm && d.modoRetiro === 'C';
+  if (!t) return setErr('Elegí un técnico.');
+  if (!g) return setErr('Elegí un gas.');
+  if (!(n > 0)) return setErr('Indicá la cantidad de garrafas.');
+  if (!b.reque) return setErr('Falta el número de requerimiento.');
+  if (!b.remito && !pend) return setErr('Falta el número de remito.');
+  app(bar('Confirmá los datos') + `<div class="card sum"><div><span>Técnico</span><span>${esc(t.nombre)}</span></div><div><span>Gas</span><span>${esc(g.nombre)}</span></div>
+  <div><span>Garrafas</span><span>${n} (${fmt(n * g.kg)} kg)</span></div><div><span>Requerimiento</span><span>${esc(b.reque)}</span></div><div><span>Remito</span><span>${esc(b.remito) || 'pendiente'}</span></div></div>` +
+    (pend ? '<div class="alert">Queda pendiente hasta que el técnico lo confirme desde su celular.</div>' : '') +
+    `<div class="err" id="err"></div><button class="btn" id="b" onclick="okEntrega(${adm})">Confirmar</button><button class="btn sec" onclick="vEntrega(${adm})">Corregir</button>`);
+}
+async function okEntrega(adm, rep) {
+  $('b').disabled = true;
+  try { await api(adm ? 'adm_retiro' : 'dep_entrega', Object.assign({}, S.bor, { confirmarRepetido: rep })); S.bor = null; toast('Registrado'); adm ? vAdm() : vDep(); }
+  catch (e) {
+    if (e.message === 'REMITO_REPETIDO' && confirm('Ese número de remito ya fue cargado antes. ¿Querés cargarlo igual?')) return okEntrega(adm, true);
+    setErr(e.message === 'REMITO_REPETIDO' ? 'Revisá el número de remito.' : sinCon(e)); $('b').disabled = false;
+  }
+}
+
+function vAdm() {
+  S.view = 'adm'; S.bor = null;
+  app(bar(S.nombre) + `<h2>Gas</h2><button class="btn" onclick="vEntrega(true)">Cargar retiro externo</button>
+  <button class="btn sec" onclick="vTransf()">Transferencia entre técnicos</button><button class="btn sec" onclick="vRetiros()">Retiros externos</button>
+  <button class="btn sec" onclick="vSaldos()">Saldos por técnico</button><button class="btn sec" onclick="vAdv()">Advertencias</button>
+  <h2>Administración</h2><button class="btn sec" onclick="vUsuarios()">Usuarios</button><button class="btn sec" onclick="vClientes()">Clientes</button>`);
+}
+async function vSaldos() {
+  const r = await cargar('adm_saldos'); if (!r) return;
+  app(bar('Saldos por técnico', 'vAdm()') + '<div class="card">' + (r.length ? r.map(x => `<div class="item"><b>${esc(x.tecnico)}</b>${x.baja ? '<span class="tag">De baja</span>' : ''} · ${esc(x.gas)}
+  <div class="${x.kg < 0 ? 'neg' : ''}">${fmt(x.kg)} kg <span class="mut">(${x.llenas} llenas + ${fmt(x.abierta)} kg en la abierta)</span></div></div>`).join('') : '<p class="mut">Nadie tiene gas a su nombre.</p>') + '</div>');
+}
+async function vRetiros() {
+  const r = await cargar('adm_retiros'); if (!r) return;
+  app(bar('Retiros externos', 'vAdm()') + (r.length ? r.map(x => `<div class="card"><b>${esc(x.TecnicoNombre)}</b> · ${x.Garrafas} × ${esc(x.Gas)}
+  <span class="tag">${esc(x.Estado)}</span>${x.vencido ? '<span class="tag" style="background:var(--badBg);color:var(--bad)">Vencido</span>' : ''}
+  <div class="mut">${fdate(x.FechaHora)} · reque ${esc(x.Reque)} · remito ${esc(x.Remito) || '—'} · cargó ${esc(x.CargadoPor)}</div>
+  ${x.Estado === 'Pendiente' && x.Remito ? `<button class="btn sec" onclick="confRet('${x.ID}')">Confirmar retiro</button>` : ''}</div>`).join('') : '<p class="mut">No hay retiros externos.</p>'));
+}
+async function confRet(id) { try { await api('adm_retiroConfirmar', { id: id }); toast('Retiro confirmado'); vRetiros(); } catch (e) { toast(sinCon(e)); } }
+async function vAdv() {
+  const r = await cargar('adm_advertencias'); if (!r) return;
+  app(bar('Advertencias', 'vAdm()') + '<h2>Servicios con más gas del que tenía</h2>' + (r.servicios.length ? r.servicios.map(x => `<div class="card"><b>${esc(x.TecnicoNombre)}</b> · ${esc(x.Cliente)}
+  <div>${fmt(x.Kg)} kg de ${esc(x.Gas)}</div><div class="mut">${fdate(x.FechaCelular)} · ${esc(x.Advertencia)}</div></div>`).join('') : '<p class="mut">Sin advertencias.</p>') +
+    '<h2>Garrafas terminadas con diferencia</h2>' + (r.cierres.length ? r.cierres.map(x => `<div class="card"><b>${esc(x.TecnicoNombre)}</b> · ${esc(x.Gas)}
+  <div>Calculado ${fmt(x.KgCalculados)} kg · informado ${fmt(x.KgInformados)} kg · diferencia ${fmt(x.Diferencia)} kg</div><div class="mut">${fdate(x.FechaHora)}</div></div>`).join('') : '<p class="mut">Sin diferencias.</p>'));
+}
+async function vTransf() {
+  const d = await cargar('adm_inicio'), us = await cargar('adm_lista', { hoja: 'Usuarios' }); if (!d || !us) return;
+  S.lst = us.filter(x => x.rol === 'Tecnico');
+  app(bar('Transferencia', 'vAdm()') + sel('o', 'Técnico que entrega', S.lst.map(t => [t.id, t.nombre + (t.estado === 'Inactivo' ? ' (de baja)' : '')])) +
+    sel('t', 'Técnico que recibe', d.tecnicos.map(t => [t.id, t.nombre]).concat([['AJUSTE', 'Ajuste (el gas sale del sistema)']])) +
+    sel('gs', 'Gas', d.gases.map(g => [g.codigo, g.nombre])) + sel('u', 'Se transfiere en', [['kg', 'Kilos'], ['ga', 'Garrafas enteras']], 'kg') +
+    inp('c', 'Cantidad', 'inputmode="decimal"') + '<div class="err" id="err"></div><button class="btn" onclick="okTransf()">Registrar transferencia</button>');
+}
+async function okTransf() {
+  const g = $('gs').value, o = $('o').value, t = $('t').value, c = $('c').value, u = $('u').value;
+  if (!o || !t || !g) return setErr('Completá técnico que entrega, técnico que recibe y gas.');
+  if (!(num(c) > 0)) return setErr('Indicá la cantidad.');
+  const nom = x => (S.lst.find(y => y.id === x) || { nombre: 'AJUSTE' }).nombre;
+  if (!confirm('¿Registrar ' + c + (u === 'kg' ? ' kg' : ' garrafa(s)') + ' de ' + g + ' de ' + nom(o) + ' a ' + nom(t) + '?')) return;
+  try { const r = await api('adm_transferencia', { origenId: o, destinoId: t, gas: g, [u === 'kg' ? 'kg' : 'garrafas']: c }); toast(r.aviso || 'Transferencia registrada'); vAdm(); }
+  catch (e) { setErr(sinCon(e)); }
+}
+async function vUsuarios() {
+  const r = await cargar('adm_lista', { hoja: 'Usuarios' }); if (!r) return;
+  app(bar('Usuarios', 'vAdm()') + '<button class="btn" onclick="vUsuNuevo()">Nuevo usuario</button>' + r.map(x => `<div class="card"><b>${esc(x.nombre)}</b> <span class="tag">${esc(x.rol)}</span>${x.estado === 'Pendiente' ? '<span class="tag">Pendiente de primer ingreso</span>' : x.estado === 'Inactivo' ? '<span class="tag">De baja</span>' : ''}
+  <div class="mut">${esc(x.correo)}</div><div class="row"><button class="btn sec" onclick="usuReset('${x.id}')">${x.estado === 'Inactivo' ? 'Reactivar' : 'Volver a primer ingreso'}</button>${x.estado !== 'Inactivo' ? `<button class="btn sec" onclick="usuBaja('${x.id}')">Dar de baja</button>` : ''}</div></div>`).join(''));
+}
+function vUsuNuevo() {
+  app(bar('Nuevo usuario', 'vUsuarios()') + inp('nn', 'Nombre y apellido', 'autocapitalize="words"') + inp('nc', 'Correo', 'type="email" autocapitalize="none"') +
+    sel('nr', 'Rol', [['Tecnico', 'Técnico'], ['Deposito', 'Depósito'], ['Admin', 'Administrador']]) +
+    '<p class="mut">Ingresa con la clave inicial 123456 y el sistema le pide elegir una propia.</p><div class="err" id="err"></div><button class="btn" onclick="usuGuardar()">Crear usuario</button>');
+}
+async function usuGuardar() {
+  try { await api('adm_usuarioGuardar', { nombre: $('nn').value, correo: $('nc').value, rol: $('nr').value }); toast('Usuario creado'); vUsuarios(); } catch (e) { setErr(sinCon(e)); }
+}
+async function usuReset(id) {
+  if (!confirm('El usuario va a ingresar con la clave inicial 123456 y tendrá que elegir una nueva. ¿Seguir?')) return;
+  try { await api('adm_usuarioReset', { id: id }); toast('Listo'); vUsuarios(); } catch (e) { toast(sinCon(e)); }
+}
+async function usuBaja(id) {
+  if (!confirm('¿Dar de baja a este usuario? Ya no podrá ingresar.')) return;
+  try {
+    const r = await api('adm_usuarioBaja', { id: id }), k = r.kgANombre;
+    alert(k.length ? 'Queda a su nombre: ' + k.map(x => fmt(x.kg) + ' kg de ' + x.gas).join(' y ') + '. Hacé el ajuste desde "Transferencia entre técnicos".' : 'No tiene gas a su nombre.');
+    vUsuarios();
+  } catch (e) { toast(sinCon(e)); }
+}
+async function vClientes() {
+  const r = await cargar('adm_lista', { hoja: 'Clientes' }); if (!r) return;
+  app(bar('Clientes', 'vAdm()') + inp('cn', 'Cliente nuevo', 'autocomplete="off"') + '<div class="err" id="err"></div><button class="btn" onclick="cliGuardar()">Agregar cliente</button><h2>Lista</h2>' +
+    r.map(x => `<div class="card"><b>${esc(x.Nombre)}</b>${x.Activo === 'NO' ? '<span class="tag">De baja</span>' : ''}<div class="row"><button class="btn sec" onclick="cliCambiar('${x.ID}','${x.Activo === 'NO' ? 'SI' : 'NO'}')">${x.Activo === 'NO' ? 'Reactivar' : 'Dar de baja'}</button></div></div>`).join(''));
+  S.lst = r;
+}
+async function cliGuardar() { try { await api('adm_catalogo', { hoja: 'Clientes', registro: { Nombre: $('cn').value } }); toast('Cliente agregado'); vClientes(); } catch (e) { setErr(sinCon(e)); } }
+async function cliCambiar(id, act) {
+  const c = S.lst.find(x => x.ID === id);
+  try { await api('adm_catalogo', { hoja: 'Clientes', registro: { ID: id, Nombre: c.Nombre, Activo: act } }); vClientes(); } catch (e) { toast(sinCon(e)); }
 }
 
 /* ---------- saldo y envío ---------- */
