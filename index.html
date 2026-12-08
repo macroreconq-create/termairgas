@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0E6E7E">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Thermair Gas</title>
+<style>
+:root{--ink:#14232B;--mut:#5B6F78;--paper:#F2F6F7;--card:#fff;--line:#D5E1E5;--acc:#0E6E7E;--accT:#fff;--warn:#8A5200;--warnBg:#FFF1D6;--bad:#B3261E;--badBg:#FDE4E1;--ok:#1E7A4C;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--ink:#E8F0F2;--mut:#9BB0B8;--paper:#0F1A1F;--card:#17262D;--line:#27404A;--acc:#4FC0D0;--accT:#06242A;--warn:#F0B35A;--warnBg:#3A2C10;--bad:#FF8A80;--badBg:#3C1B18;--ok:#6FD3A0}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+main{max-width:520px;margin:0 auto;padding:12px 16px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0 12px}
+h1{font-size:1.3rem;margin:0;font-weight:700}
+h2{font-size:1.05rem;margin:22px 0 8px;font-weight:700}
+.mut{color:var(--mut);font-size:.9rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:0 0 10px}
+.gas{display:flex;gap:12px;border-left:8px solid var(--c);padding-left:12px}
+.gas b.k{font-size:1.9rem;line-height:1.1}
+.gas .nm{font-weight:700;letter-spacing:.02em}
+.neg{color:var(--bad)}
+.cyls{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+.cyl{width:14px;height:32px;border-radius:5px 5px 4px 4px;border:2px solid var(--c);background:var(--c)}
+.cyl.p{background:linear-gradient(to top,var(--c) var(--p),transparent var(--p))}
+.btn{display:block;width:100%;min-height:54px;border:0;border-radius:12px;background:var(--acc);color:var(--accT);font:inherit;font-weight:700;margin:8px 0;padding:10px 14px}
+.btn.sec{background:transparent;color:var(--acc);border:2px solid var(--acc)}
+.btn.txt{background:none;color:var(--acc);border:0;min-height:44px;font-weight:600}
+.btn:disabled{opacity:.5}
+.row{display:flex;gap:10px}.row>*{flex:1}
+label{display:block;font-weight:600;margin:14px 0 4px}
+input,select{width:100%;min-height:50px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;padding:8px 12px}
+input:focus,select:focus,.btn:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+.alert{border-radius:12px;padding:12px;margin:0 0 10px;background:var(--warnBg);color:var(--warn)}
+.alert.bad{background:var(--badBg);color:var(--bad)}
+.alert .btn{margin:8px 0 0;min-height:44px}
+.item{border-bottom:1px solid var(--line);padding:9px 0}.item:last-child{border:0}
+.tag{font-size:.8rem;font-weight:700;color:var(--warn);background:var(--warnBg);border-radius:6px;padding:1px 6px;margin-left:6px}
+.sum div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
+.sum span:first-child{color:var(--mut)}.sum span:last-child{text-align:right;font-weight:600}
+.err{color:var(--bad);font-weight:600;min-height:1.4em;margin-top:8px}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom,0px));max-width:488px;margin:auto;background:var(--ink);color:var(--paper);padding:12px 14px;border-radius:12px;display:none;text-align:center}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div id="toast" role="status"></div>
+<script>
+/* ====== UNA SOLA COSA PARA CONFIGURAR: pegá acá la URL de la aplicación web de Apps Script ====== */
+const API_URL = 'https://script.google.com/macros/s/AKfycbyXFFFfy499jPijLSXnpUwu2KlXr8ZrGqtPwtn30--4nziUYdROUR5ALdlLuYm5WwvN/exec';
+/* ================================================================================================ */
+
+const S = { nombre: '', rol: '', data: null, view: '', borrador: null, clave: '' };
+const LS = {
+  get: (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v === null ? d : v; } catch (e) { return d; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del: k => { try { localStorage.removeItem(k); } catch (e) {} }
+};
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ahora = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+const fdate = s => { const m = String(s).match(/(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d)/); return m ? m[3] + '/' + m[2] + ' ' + m[4] : s; };
+const fmt = n => Number(n).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+const num = v => { const n = Number(String(v).replace(',', '.')); return isNaN(n) ? 0 : n; };
+const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const $ = id => document.getElementById(id);
+const detalle = (kg, g) => { kg = Math.round(kg * 100) / 100; const l = kg > 0 ? Math.floor(kg / g + 1e-9) : 0; return { kg: kg, llenas: l, abierta: Math.round((kg - l * g) * 100) / 100 }; };
+const COL = { R22: '#5FA55A', R410A: '#D9779F', R32: '#7FC4A8', R134A: '#6FA8DC', R407C: '#C98A52', R404A: '#E0A04A' };
+const colGas = g => COL[String(g).toUpperCase().replace(/[^A-Z0-9]/g, '')] || '#7A8B93';
+const app = h => { $('app').innerHTML = h; window.scrollTo(0, 0); };
+function toast(t) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3500); }
+const setErr = m => { const e = $('err'); if (e) e.textContent = m || ''; };
+
+async function api(accion, datos, conToken) {
+  if (API_URL.indexOf('PEGAR') === 0) throw new Error('Falta configurar la dirección del sistema (API_URL).');
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 25000);
+  try {
+    const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ accion: accion, datos: datos || {}, token: conToken === false ? undefined : LS.get('token') }), signal: c.signal });
+    const j = await r.json();
+    if (!j.ok) { if (j.error === 'SESION_VENCIDA') { salir(true); throw new Error('Tu sesión venció. Ingresá de nuevo.'); } throw new Error(j.error); }
+    return j.datos;
+  } catch (e) {
+    if (e.name === 'AbortError' || e instanceof TypeError) throw new Error('SIN_CONEXION');
+    throw e;
+  } finally { clearTimeout(t); }
+}
+const sinCon = e => e.message === 'SIN_CONEXION' ? 'No hay conexión. Probá de nuevo cuando tengas señal.' : e.message;
+
+/* ---------- ingreso ---------- */
+function vLogin() {
+  S.view = 'login';
+  app(`<header><h1>Thermair Gas</h1></header>
+  <label for="u">Usuario (nombre y apellido)</label><input id="u" autocomplete="username" autocapitalize="words">
+  <label for="c">Clave</label><input id="c" type="password" autocomplete="current-password">
+  <div class="err" id="err"></div>
+  <button class="btn" id="b" onclick="ingresar()">Ingresar</button>
+  <button class="btn txt" onclick="vRecuperar()">Olvidé mi clave</button>`);
+}
+async function ingresar() {
+  const u = $('u').value, c = $('c').value;
+  if (!u.trim() || !c) return setErr('Completá usuario y clave.');
+  $('b').disabled = true; setErr('');
+  try {
+    const r = await api('login', { usuario: u, clave: c }, false);
+    LS.set('token', r.token); LS.set('nombre', r.nombre); LS.set('rol', r.rol);
+    S.nombre = r.nombre; S.rol = r.rol; S.clave = c;
+    if (r.debeCambiar) return vCambio();
+    entrar();
+  } catch (e) { setErr(sinCon(e)); $('b').disabled = false; }
+}
+function vCambio() {
+  S.view = 'cambio';
+  app(`<header><h1>Elegí tu clave</h1></header><p>Es tu primer ingreso. Elegí una clave personal de al menos 6 caracteres, distinta de la inicial.</p>
+  <label for="n1">Clave nueva</label><input id="n1" type="password" autocomplete="new-password">
+  <label for="n2">Repetí la clave nueva</label><input id="n2" type="password" autocomplete="new-password">
+  <div class="err" id="err"></div><button class="btn" id="b" onclick="cambiar()">Guardar clave</button>`);
+}
+async function cambiar() {
+  const a = $('n1').value, b = $('n2').value;
+  if (a.length < 6) return setErr('La clave debe tener al menos 6 caracteres.');
+  if (a !== b) return setErr('Las dos claves no coinciden.');
+  $('b').disabled = true;
+  try { await api('cambiarClave', { actual: S.clave, nueva: a }); S.clave = ''; toast('Clave guardada'); entrar(); }
+  catch (e) { setErr(sinCon(e)); $('b').disabled = false; }
+}
+function vRecuperar() {
+  S.view = 'rec';
+  app(`<header><h1>Recuperar clave</h1></header><p>Escribí tu usuario o tu correo. Te enviamos un enlace para elegir una clave nueva.</p>
+  <label for="u">Usuario o correo</label><input id="u" autocapitalize="none">
+  <div class="err" id="err"></div><button class="btn" id="b" onclick="recuperar()">Enviar enlace</button>
+  <button class="btn txt" onclick="vLogin()">Volver</button>`);
+}
+async function recuperar() {
+  if (!$('u').value.trim()) return setErr('Completá tu usuario o correo.');
+  $('b').disabled = true;
+  try { const r = await api('recuperar', { usuario: $('u').value }, false); app(`<header><h1>Revisá tu correo</h1></header><p>${esc(r.mensaje)}</p><button class="btn" onclick="vLogin()">Volver al ingreso</button>`); }
+  catch (e) { setErr(sinCon(e)); $('b').disabled = false; }
+}
+function vRestablecer(tok) {
+  S.view = 'rest';
+  app(`<header><h1>Clave nueva</h1></header>
+  <label for="n1">Clave nueva</label><input id="n1" type="password" autocomplete="new-password">
+  <label for="n2">Repetí la clave nueva</label><input id="n2" type="password" autocomplete="new-password">
+  <div class="err" id="err"></div><button class="btn" id="b" onclick="restablecer('${esc(tok)}')">Guardar clave</button>`);
+}
+async function restablecer(tok) {
+  const a = $('n1').value;
+  if (a.length < 6) return setErr('La clave debe tener al menos 6 caracteres.');
+  if (a !== $('n2').value) return setErr('Las dos claves no coinciden.');
+  $('b').disabled = true;
+  try { await api('restablecer', { token: tok, clave: a }, false); history.replaceState(null, '', location.pathname); toast('Clave cambiada. Ingresá con la nueva.'); vLogin(); }
+  catch (e) { setErr(sinCon(e)); $('b').disabled = false; }
+}
+function salir(silencio) {
+  if (!silencio) { api('logout').catch(() => {}); }
+  LS.del('token'); LS.del('data'); S.data = null; if (S.view !== 'login') vLogin();
+}
+function entrar() {
+  S.data = LS.get('data'); if (S.rol !== 'Tecnico') return vOtroRol();
+  vHome(); sync();
+}
+function vOtroRol() {
+  app(`<header><h1>Hola, ${esc(S.nombre)}</h1></header><p>Tu pantalla (${esc(S.rol)}) todavía no está disponible. Se habilita en la próxima etapa.</p><button class="btn sec" onclick="salir()">Salir</button>`);
+}
+
+/* ---------- saldo y envío ---------- */
+const colaDe = () => LS.get('cola', []).filter(x => x.user === S.nombre);
+function saldoLocal() {
+  const d = S.data || { saldo: [], listas: { gases: [] } }, base = {};
+  d.saldo.forEach(s => { base[s.gas] = s.kg; });
+  colaDe().forEach(x => { base[x.gas] = (base[x.gas] || 0) - x.kg; });
+  return Object.keys(base).map(g => { const k = (d.listas.gases.find(z => z.codigo === g) || { kg: 10 }).kg; return Object.assign({ gas: g, kgG: k }, detalle(base[g], k)); });
+}
+let enviando = false;
+async function sync(manual) {
+  if (enviando) return; enviando = true;
+  try {
+    const cola = colaDe();
+    if (cola.length) {
+      const r = await api('tec_sync', { servicios: cola });
+      LS.set('cola', LS.get('cola', []).filter(x => !r.ok.includes(x.id) && !r.rechazados.some(z => z.id === x.id)));
+      if (r.rechazados.length) LS.set('rech', LS.get('rech', []).concat(r.rechazados.map(z => Object.assign({}, cola.find(c => c.id === z.id), { error: z.error }))));
+      S.data = r.inicio;
+    } else S.data = await api('tec_inicio');
+    LS.set('data', S.data); LS.set('upd', ahora());
+    if (manual) toast('Todo enviado');
+  } catch (e) { if (manual) toast(sinCon(e)); }
+  finally { enviando = false; if (S.view === 'home') vHome(); }
+}
+window.addEventListener('online', () => { if (LS.get('token')) sync(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && LS.get('token') && S.view === 'home') sync(); });
+
+/* ---------- inicio ---------- */
+function cardGas(s) {
+  const c = colGas(s.gas), blocks = [];
+  for (let i = 0; i < Math.min(s.llenas, 14); i++) blocks.push('<i class="cyl" style="--c:' + c + '"></i>');
+  if (s.abierta > 0) blocks.push('<i class="cyl p" style="--c:' + c + ';--p:' + Math.min(100, Math.round(s.abierta / s.kgG * 100)) + '%"></i>');
+  const txt = s.kg < 0 ? 'Saldo negativo: declaraste más de lo que recibiste.' :
+    s.kg === 0 ? 'Sin gas' : s.llenas + (s.llenas === 1 ? ' garrafa llena' : ' garrafas llenas') + ' + ' + fmt(s.abierta) + ' kg en la abierta';
+  return `<div class="card gas" style="--c:${c}"><div><div class="nm">${esc(s.gas)}</div><b class="k ${s.kg < 0 ? 'neg' : ''}">${fmt(s.kg)} kg</b>
+  <div class="mut">${txt}</div><div class="cyls">${blocks.join('')}</div></div></div>`;
+}
+function vHome() {
+  S.view = 'home';
+  const d = S.data, L = d && d.listas, cola = colaDe(), rech = LS.get('rech', []).filter(x => x.user === S.nombre);
+  let h = `<header><h1>${esc(S.nombre)}</h1><button class="btn txt" style="width:auto;margin:0" onclick="salir()">Salir</button></header>`;
+  if (cola.length) {
+    const viejo = cola.some(x => Date.now() - new Date(x.fecha.replace(' ', 'T')).getTime() > 864e5);
+    h += `<div class="alert ${viejo ? 'bad' : ''}"><b>Tenés ${cola.length} servicio${cola.length > 1 ? 's' : ''} sin enviar.</b> ${viejo ? 'Pasó más de un día: conectate a internet para enviarlos.' : 'Se envían solos cuando hay conexión.'}<button class="btn sec" onclick="sync(true)">Enviar ahora</button></div>`;
+  }
+  rech.forEach((x, i) => { h += `<div class="alert bad"><b>No se pudo registrar:</b> ${esc(x.cliente)}, ${fmt(x.kg)} kg ${esc(x.gas)}. ${esc(x.error)} Avisá a la oficina.<button class="btn sec" onclick="quitarRech(${i})">Entendido</button></div>`; });
+  if (d && d.pendientes && d.pendientes.length && L.modoRetiro === 'C') {
+    h += '<h2>Retiros para confirmar</h2>' + d.pendientes.map(p => `<div class="card"><b>${p.garrafas} garrafa${p.garrafas > 1 ? 's' : ''} de ${esc(p.gas)}</b> <span class="mut">· reque ${esc(p.reque)}</span>
+    <label for="rm${p.id}">Número de remito</label><input id="rm${p.id}"><button class="btn" onclick="confRetiro('${p.id}')">Confirmar retiro</button></div>`).join('');
+  }
+  h += '<h2>Mi gas</h2>';
+  const sl = saldoLocal();
+  h += sl.length ? sl.map(cardGas).join('') : '<p class="mut">' + (d ? 'Todavía no tenés gas a tu nombre.' : 'Conectate una vez a internet para cargar tus datos.') + '</p>';
+  h += `<button class="btn" onclick="vNuevo()">Nuevo servicio</button><div class="row"><button class="btn sec" onclick="vCierre()">Garrafa terminada</button>${L && L.modoRetiro === 'B' ? '<button class="btn sec" onclick="vRetiro()">Retiré garrafas</button>' : ''}</div>`;
+  if (d && d.retiros.length) h += '<h2>Últimos retiros</h2><div class="card">' + d.retiros.map(r => `<div class="item">${fdate(r.fecha)} · <b>${esc(r.gas)}</b> · ${r.garrafas} garrafa${r.garrafas > 1 ? 's' : ''}</div>`).join('') + '</div>';
+  const sv = cola.map(x => ({ fecha: x.fecha, cliente: x.cliente, sector: x.sector, capacidad: x.capacidad, unidad: x.unidad, tipo: x.tipo, gas: x.gas, kg: x.kg, pend: 1 })).reverse().concat(d ? d.servicios : []);
+  if (sv.length) h += '<h2>Últimos servicios</h2><div class="card">' + sv.map(x => `<div class="item"><b>${esc(x.cliente)}</b>${x.sector ? ' · ' + esc(x.sector) : ''}${x.pend ? '<span class="tag">Sin enviar</span>' : ''}
+    <div class="mut">${fdate(x.fecha)} · ${esc(x.capacidad)} ${esc(x.unidad)} · ${esc(x.tipo)}</div><div>${fmt(x.kg)} kg de ${esc(x.gas)}</div></div>`).join('') + '</div>';
+  const u = LS.get('upd'); h += `<p class="mut">${u ? 'Actualizado: ' + fdate(u) : 'Sin actualizar todavía'}</p>`;
+  app(h);
+}
+function quitarRech(i) { const todo = LS.get('rech', []), mios = todo.filter(x => x.user === S.nombre), x = mios[i]; LS.set('rech', todo.filter(y => y !== x && JSON.stringify(y) !== JSON.stringify(x))); vHome(); }
+
+/* ---------- nuevo servicio ---------- */
+function vNuevo() {
+  S.view = 'nuevo';
+  const L = S.data && S.data.listas, b = S.borrador || {};
+  if (!L || !L.clientes.length) { app('<header><h1>Nuevo servicio</h1></header><p>Conectate una vez a internet para descargar las listas de clientes y gases.</p><button class="btn sec" onclick="vHome()">Volver</button>'); return; }
+  const opt = (arr, sel, f) => '<option value="">Elegí…</option>' + arr.map(x => { const v = f ? f(x)[0] : x, t = f ? f(x)[1] : x; return `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(t)}</option>`; }).join('');
+  app(`<header><h1>Nuevo servicio</h1><button class="btn txt" style="width:auto;margin:0" onclick="S.borrador=null;vHome()">Cancelar</button></header>
+  <label for="cl">Cliente</label><input id="cl" list="lc" value="${esc(b.cliente)}" oninput="actSect()" autocomplete="off" placeholder="Escribí para buscar">
+  <datalist id="lc">${L.clientes.map(c => `<option value="${esc(c.nombre)}">`).join('')}</datalist>
+  <label for="se">Sector (si corresponde)</label><input id="se" list="ls" value="${esc(b.sector)}" autocomplete="off"><datalist id="ls"></datalist>
+  <label for="cp">Capacidad del equipo</label>
+  <div class="row"><input id="cp" inputmode="decimal" value="${esc(b.capacidad)}" placeholder="Número"><select id="un" aria-label="Unidad">${opt(L.unidades, b.unidad)}</select></div>
+  <label for="tp">Tipo de trabajo</label><select id="tp">${opt(L.tipos, b.tipo)}</select>
+  <label for="gs">Gas cargado</label><select id="gs">${opt(L.gases, b.gas, g => [g.codigo, g.nombre])}</select>
+  <label for="kg">Kg cargados</label><input id="kg" inputmode="decimal" value="${esc(b.kg)}" placeholder="Por ejemplo 0,8">
+  <div class="err" id="err"></div><button class="btn" onclick="revisar()">Revisar</button>`);
+  actSect();
+}
+function actSect() {
+  const L = S.data.listas, c = L.clientes.find(x => norm(x.nombre) === norm($('cl').value));
+  $('ls').innerHTML = c ? c.sectores.map(s => `<option value="${esc(s)}">`).join('') : '';
+}
+function revisar() {
+  const L = S.data.listas, c = L.clientes.find(x => norm(x.nombre) === norm($('cl').value));
+  const it = { clienteId: c && c.id, cliente: c && c.nombre, sector: $('se').value.trim().replace(/\s+/g, ' '), capacidad: $('cp').value.trim(), unidad: $('un').value, tipo: $('tp').value, gas: $('gs').value, kg: $('kg').value.trim() };
+  S.borrador = it;
+  if (!c) return setErr('Elegí un cliente de la lista.');
+  if (!(num(it.capacidad) > 0)) return setErr('Indicá la capacidad del equipo.');
+  if (!it.unidad) return setErr('Elegí la unidad de la capacidad.');
+  if (!it.tipo) return setErr('Elegí el tipo de trabajo.');
+  if (!it.gas) return setErr('Elegí el gas.');
+  if (!(num(it.kg) > 0)) return setErr('Indicá los kg cargados.');
+  vConf();
+}
+function vConf() {
+  S.view = 'conf';
+  const it = S.borrador, kg = num(it.kg), s = saldoLocal().find(x => x.gas === it.gas), antes = s ? s.kg : 0, desp = Math.round((antes - kg) * 100) / 100;
+  app(`<header><h1>Revisá y guardá</h1></header><div class="card sum">
+  <div><span>Cliente</span><span>${esc(it.cliente)}</span></div>${it.sector ? `<div><span>Sector</span><span>${esc(it.sector)}</span></div>` : ''}
+  <div><span>Equipo</span><span>${esc(it.capacidad)} ${esc(it.unidad)}</span></div><div><span>Trabajo</span><span>${esc(it.tipo)}</span></div>
+  <div><span>Gas</span><span>${esc(it.gas)}</span></div><div><span>Cargado</span><span>${fmt(kg)} kg</span></div>
+  <div><span>Tu saldo quedaría en</span><span class="${desp < 0 ? 'neg' : ''}">${fmt(desp)} kg</span></div></div>
+  ${desp < 0 ? '<div class="alert">Estás declarando más gas del que figura en tu saldo. Se guarda igual y la oficina lo revisa.</div>' : ''}
+  <button class="btn" onclick="guardar()">Guardar servicio</button><button class="btn sec" onclick="vNuevo()">Corregir</button>`);
+}
+function guardar() {
+  const it = S.borrador, cola = LS.get('cola', []);
+  cola.push({ id: 'S' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), fecha: ahora(), user: S.nombre, clienteId: it.clienteId, cliente: it.cliente, sector: it.sector, capacidad: num(it.capacidad), unidad: it.unidad, tipo: it.tipo, gas: it.gas, kg: num(it.kg) });
+  LS.set('cola', cola); S.borrador = null;
+  toast(navigator.onLine ? 'Servicio guardado. Enviando…' : 'Servicio guardado en el celular. Se envía cuando haya señal.');
+  vHome(); sync();
+}
+
+/* ---------- garrafa terminada y retiros ---------- */
+function vCierre() {
+  S.view = 'cierre';
+  const g = (S.data && S.data.listas.gases) || [];
+  app(`<header><h1>Garrafa terminada</h1></header><p>Informá cuántos kg quedaron realmente en la garrafa que terminaste (si quedó vacía, poné 0). Necesita conexión.</p>
+  <label for="gs">Gas</label><select id="gs"><option value="">Elegí…</option>${g.map(x => `<option value="${esc(x.codigo)}">${esc(x.nombre)}</option>`).join('')}</select>
+  <label for="kg">Kg que quedaron</label><input id="kg" inputmode="decimal">
+  <div class="err" id="err"></div><button class="btn" id="b" onclick="cierre()">Informar</button><button class="btn sec" onclick="vHome()">Cancelar</button>`);
+}
+async function cierre() {
+  if (!$('gs').value) return setErr('Elegí el gas.');
+  if ($('kg').value.trim() === '' || num($('kg').value) < 0) return setErr('Indicá los kg que quedaron.');
+  $('b').disabled = true;
+  try { await api('tec_cierre', { gas: $('gs').value, kgInformados: $('kg').value }); toast('Informado. Gracias.'); vHome(); }
+  catch (e) { setErr(sinCon(e)); $('b').disabled = false; }
+}
+function vRetiro() {
+  S.view = 'retiro';
+  const g = (S.data && S.data.listas.gases) || [];
+  app(`<header><h1>Retiré garrafas</h1></header><p>Cargá los datos del remito de la casa de refrigeración. Necesita conexión.</p>
+  <label for="gs">Gas</label><select id="gs"><option value="">Elegí…</option>${g.map(x => `<option value="${esc(x.codigo)}">${esc(x.nombre)}</option>`).join('')}</select>
+  <label for="ga">Cantidad de garrafas</label><input id="ga" inputmode="numeric">
+  <label for="rq">Número de requerimiento</label><input id="rq"><label for="rm">Número de remito</label><input id="rm">
+  <div class="err" id="err"></div><button class="btn" id="b" onclick="retiro()">Avisar retiro</button><button class="btn sec" onclick="vHome()">Cancelar</button>`);
+}
+async function retiro(rep) {
+  const d = { gas: $('gs').value, garrafas: $('ga').value, reque: $('rq').value, remito: $('rm').value, confirmarRepetido: rep };
+  $('b').disabled = true;
+  try { await api('tec_retiro', d); toast('Retiro avisado. La oficina lo confirma.'); vHome(); }
+  catch (e) {
+    if (e.message === 'REMITO_REPETIDO' && confirm('Ese número de remito ya fue cargado antes. ¿Querés cargarlo igual?')) return retiro(true);
+    setErr(e.message === 'REMITO_REPETIDO' ? 'Revisá el número de remito.' : sinCon(e)); $('b').disabled = false;
+  }
+}
+async function confRetiro(id) {
+  const r = $('rm' + id).value.trim();
+  if (!r) return toast('Indicá el número de remito.');
+  try { await api('tec_retiro', { id: id, remito: r }); toast('Retiro confirmado'); sync(true); }
+  catch (e) { toast(sinCon(e)); }
+}
+
+/* ---------- arranque ---------- */
+(function () {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  const m = location.hash.match(/recuperar=([\w-]+)/);
+  if (m) return vRestablecer(m[1]);
+  if (LS.get('token')) { S.nombre = LS.get('nombre'); S.rol = LS.get('rol'); entrar(); } else vLogin();
+})();
+</script>
+</body>
+</html>
